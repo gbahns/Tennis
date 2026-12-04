@@ -1,0 +1,11 @@
+{
+  // Cloudflare Worker that serves the randomizer as a static site.
+  "name": "tennis",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./randomizer"
+  },
+  "routes": [
+    { "pattern": "tennis.bahns.com", "custom_domain": true }
+  ]
+}
