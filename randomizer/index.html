@@ -18,19 +18,46 @@
     const { useState, useEffect, useRef } = React;
 
     function parseNames(raw) {
-      const STOPWORDS = /^(final|list|for|see|you|in|the|and|of|at|tomorrow|morning|tonight|ok|hi|hey|soon|next|out|with|from|gotta|leave|am|pm)$/i;
+      // Words that mark a line as chat prose ("see you all tomorrow") rather than names.
+      const STOPWORDS = /^(final|list|for|see|you|in|the|of|at|tomorrow|morning|tonight|ok|hi|hey|soon|next|out|with|from|gotta|leave|am|pm|all|everyone|everybody|guys|folks|there|thanks|have|fun|good|luck)$/i;
+      const skipped = [];
 
-      const lines = raw.split(/\n/).map(l => l.trim()).filter(l => {
+      let lines = raw.split(/\n/).map(l => l.trim()).filter(l => {
         if (/^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(l)) return false;
         if (/^\[?\d{1,2}:\d{2}/.test(l)) return false;
         if (/^~\s/.test(l)) return false;
         if (/messages? and calls? are end-to-end/i.test(l)) return false;
         return true;
+      }).map(l => l
+        .replace(/\([^)]*\)/g, " ")
+        .replace(/^\s*\d+[\.\)]\s*/, " ")
+        // Text before a colon is a label ("Final list for tomorrow:"), never a name.
+        // A colon inside a time (6:30) doesn't count.
+        .replace(/^.*:(?=\s|$)/, " ")
+        .trim()
+      ).filter(Boolean);
+
+      // A line containing any stopword is prose. Dropped silently unless it also
+      // has commas, in which case it might have been a real list, so report it.
+      lines = lines.filter(l => {
+        const isProse = l.split(/[\s,;&]+/).some(w =>
+          STOPWORDS.test(w.replace(/^[^A-Za-zÀ-ÿ]+|[^A-Za-zÀ-ÿ]+$/g, "")));
+        if (isProse && /[,;]/.test(l)) skipped.push(l);
+        return !isProse;
       });
 
-      const cleaned = lines.join("\n")
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/^\s*\d+[\.\)]\s*/gm, " ");
+      // When the paste has a comma-separated list, the names are in it: any other
+      // line of two or more words is prose around the list.
+      if (lines.some(l => /[,;]/.test(l))) {
+        lines = lines.filter(l => {
+          const wordCount = l.split(/\s+/).filter(w => /[A-Za-zÀ-ÿ]/.test(w)).length;
+          if (/[,;&]/.test(l) || wordCount < 2) return true;
+          skipped.push(l);
+          return false;
+        });
+      }
+
+      const cleaned = lines.join("\n");
 
       const hasExplicit = /[,;\n]/.test(cleaned) ||
         /\s+[-\•\–\—\·\▪\▸\►\○\●]\s*[A-Za-z]/m.test(cleaned) ||
@@ -39,13 +66,14 @@
       let tokens;
       if (hasExplicit) {
         tokens = cleaned
+          .replace(/(^|\s)and\s+/gim, ",")
           .replace(/[\n,;]+/g, ",")
           .replace(/\s+[-\•\–\—\·\▪\▸\►\○\●]+\s*/g, ",")
           .split(",")
           .map(t => t.replace(/^[\s\-\•\–\—\·\▪\▸\►\○\●]+/, "").trim())
           .filter(Boolean);
       } else {
-        tokens = cleaned.trim().split(/\s+/).filter(Boolean);
+        tokens = cleaned.trim().split(/\s+/).filter(t => t && !/^and$/i.test(t));
       }
 
       // Parse a single name token — strips trailing *, trailing team number (1-9), trailing anti-pair (-N, or -N-M for multiple)
@@ -70,8 +98,9 @@
         let teamNum = null;
         if (teamNumMatch) { s = teamNumMatch[1].trim(); teamNum = teamNumMatch[2]; }
 
-        const words = s.split(/\s+/).filter(w => w.length > 0 && !STOPWORDS.test(w));
-        if (words.length === 0) return null;
+        const words = s.split(/\s+/).filter(w => w.length > 0 && !/^and$/i.test(w));
+        // Names are short: more than three words is a sentence, not a name.
+        if (words.length === 0 || words.length > 3) return null;
         if (!words.every(w => /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ''-]*$/.test(w))) return null;
         const name = words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
         return { name, strong, teamNum, antiNums };
@@ -81,7 +110,6 @@
       const strong = new Set();
       const pairs = [];
       const antis = []; // pairs that should NOT be on the same team
-      const skipped = [];
       let pairNext = null;
       const teamNumGroups = {}; // teamNum → first player name
       const antiNumGroups = {}; // antiNum → first player name
