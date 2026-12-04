@@ -7,5 +7,8 @@
   },
   "routes": [
     { "pattern": "tennis.bahns.com", "custom_domain": true }
-  ]
+  ],
+  // Declaring routes turns these off by default; keep them on as they were.
+  "workers_dev": true,
+  "preview_urls": true
 }
